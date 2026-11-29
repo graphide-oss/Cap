@@ -1,0 +1,108 @@
+name: cx Notes redraw profile (scratch)
+# Scratch, deleted after use: sampling profile of the Notes full-redraw bench, main before #4506 (e60daf4209)
+# vs 98fb6a55bc, no AX client, hosted macos-15. Builds both arms with symbols kept (the release profile strips them).
+
+on:
+  push:
+    branches: [ci/cx-notes-profile2]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        arm:
+          - { name: pre4506, ref: e60daf4209717437f2d9c8dab58c47648a6c5d7d }
+          - { name: head, ref: 98fb6a55bc6960e9eadf280a6434081edb07b131 }
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 90
+    env:
+      TARGET: aarch64-apple-darwin
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "none"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.arm.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: aarch64-apple-darwin
+      - name: Setup
+        run: |
+          node scripts/setup.js
+          node scripts/sync-desktop-versions.mjs
+          ./scripts/prepare-gpui-dependency.sh
+      - name: Build release app (symbols kept)
+        run: cargo +1.95.0 build --release --manifest-path apps/desktop-gpui/Cargo.toml --locked --target "$TARGET" --bin cap-gpui
+      - name: Package
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/pkg"; mkdir -p "$pkg/bin" "$pkg/Frameworks"
+          rel="apps/desktop-gpui/target/$TARGET/release"
+          git rev-parse HEAD > "$pkg/commit.txt"
+          cp "$rel/cap-gpui" "$pkg/bin/"
+          cp -RL target/Frameworks/Spacedrive.framework "$pkg/Frameworks/Spacedrive.framework"
+          ln -s ../Frameworks "$pkg/bin/Frameworks"
+          if [ -d target/native-deps/onnxruntime/lib ]; then mkdir -p "$pkg/onnxruntime"; cp -R target/native-deps/onnxruntime/lib "$pkg/onnxruntime/"; fi
+          nm "$pkg/bin/cap-gpui" | grep -c "Window4draw" || true
+          (cd "$pkg" && tar -czf "../app-macos-${{ matrix.arm.name }}.tgz" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sym-macos-${{ matrix.arm.name }}
+          path: ${{ runner.temp }}/app-macos-${{ matrix.arm.name }}.tgz
+          retention-days: 3
+
+  profile:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sym-macos-*
+          path: ${{ runner.temp }}/dl
+      - name: Apps
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/cx"; mkdir -p "$R/apps"
+          for n in pre4506 head; do
+            mkdir -p "$R/apps/$n" && tar -xzf "$RUNNER_TEMP/dl/sym-macos-$n/app-macos-$n.tgz" -C "$R/apps/$n"
+            codesign --force -s - "$R/apps/$n/bin/cap-gpui" || true
+            echo "$n $(cat "$R/apps/$n/commit.txt")"
+          done
+          echo "R=$R" >> "$GITHUB_ENV"
+      - name: Profile
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          bench=$(printf 'draw,%.0s' $(seq 1 60)); bench=${bench%,}
+          for round in 0 1 2; do
+            for arm in pre4506 head; do
+              d=$(mktemp -d); mkdir -p "$d/recordings" "$d/logs"
+              echo '{"general_settings":{"hasCompletedOnboarding":true,"hasCompletedStartup":true,"enableNotifications":false,"enableTelemetry":false}}' > "$d/store"
+              CAP_GPUI_APP_DATA_DIR="$d" CAP_GPUI_RECORDINGS_DIR="$d/recordings" CAP_GPUI_LOG_DIR="$d/logs" \
+                CAP_GPUI_NO_TRAY=1 CAP_GPUI_NO_MENUS=1 CAP_GPUI_DOCS_SEED=12 CAP_GPUI_DOCS_LONG=8 CAP_GPUI_DOCS_OPEN=home \
+                CAP_GPUI_DOCS_STATE="note:0,wait:4000" CAP_GPUI_DOCS_BENCH="$bench" CAP_GPUI_DOCS_QUIT=1 RUST_LOG="warn,gpui::window=info" \
+                "$R/apps/$arm/bin/cap-gpui" > "$out/$arm-$round.log" 2>&1 &
+              pid=$!
+              sleep 7
+              sudo sample "$pid" 30 1 -mayDie -file "$out/$arm-$round.sample.txt" > /dev/null 2>&1 || echo "sample failed $arm $round"
+              wait "$pid"
+              echo "$arm $round rc=$? activations=$(grep -c 'Accessibility activated' "$out/$arm-$round.log" "$d"/logs/* 2>/dev/null | awk -F: '{s+=$NF} END {print s}') full-redraw lines=$(grep -c full-redraw "$out/$arm-$round.log")"
+              grep full-redraw "$out/$arm-$round.log" | awk '{print $6}' | sort -n | awk '{a[NR]=$1} END {print "  median of p50s", a[int((NR+1)/2)]}'
+              ls -la "$out/$arm-$round.sample.txt" 2>/dev/null || true
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cx-profile
+          path: ${{ runner.temp }}/out
+          retention-days: 3
