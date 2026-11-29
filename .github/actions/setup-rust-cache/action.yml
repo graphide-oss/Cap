@@ -27,6 +27,7 @@ runs:
       uses: swatinem/rust-cache@v2
       with:
         prefix-key: ${{ inputs.prefix-key }}
+        cache-all-crates: "true"
         cache-bin: "false"
         save-if: ${{ inputs.save-cache }}
         cache-on-failure: ${{ inputs.cache-on-failure }}

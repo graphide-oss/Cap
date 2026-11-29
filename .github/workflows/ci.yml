@@ -203,7 +203,7 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: x86_64-unknown-linux-gnu
-          prefix-key: v1-rust-tests-cli
+          prefix-key: v2-rust-tests-cli
           save-cache: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/graphide-ci' }}
 
       - name: Test native dependency setup
@@ -237,9 +237,13 @@ jobs:
           cargo test --locked -p cap --test cli commands_without_their_own_json_errors_still_print_one
 
   rust-tests-media:
-    name: Rust tests (Linux, recording & ffmpeg)
+    name: Rust tests (Linux, recording & ffmpeg ${{ matrix.shard }})
     timeout-minutes: 60
     runs-on: graphide-linux-x64-8
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
     env:
       RUST_TARGET_TRIPLE: x86_64-unknown-linux-gnu
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-deps/lib:${{ github.workspace }}/target/debug
@@ -254,6 +258,10 @@ jobs:
       - name: Rust setup
         uses: dtolnay/rust-toolchain@1.88.0
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
       - name: Cache native-deps
         uses: actions/cache@v4
         with:
@@ -263,18 +271,23 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: x86_64-unknown-linux-gnu
-          prefix-key: v1-rust-tests-media
+          prefix-key: v2-rust-tests-media
           save-cache: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/graphide-ci' }}
 
       - name: Run setup
         run: node scripts/setup.js
 
-      - name: Test recording, targets & ffmpeg
+      - name: Test recording, targets & ffmpeg (shard ${{ matrix.shard }})
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          cargo test --locked -p cap-recording --lib -- --test-threads=1
-          cargo test --locked -p cap-recording --test x11_shm_capture -- --test-threads=1
-          cargo test --locked -p scap-targets --lib --test linux_targets
-          cargo test --locked -p cap-enc-ffmpeg -p cap-camera-ffmpeg
+          cargo nextest run --locked -p cap-recording --lib --test-threads=1 --partition "count:$SHARD"
+          if [ "$SHARD" = "1/2" ]; then
+            cargo test --locked -p cap-recording --test x11_shm_capture -- --test-threads=1
+          else
+            cargo test --locked -p scap-targets --lib --test linux_targets
+            cargo test --locked -p cap-enc-ffmpeg -p cap-camera-ffmpeg
+          fi
 
   build-gpui-app:
     name: Build GPUI Desktop (Linux, cap-gpui)
@@ -315,7 +328,7 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: x86_64-unknown-linux-gnu
-          prefix-key: v1-rust-gpui-app
+          prefix-key: v2-rust-gpui-app
           save-cache: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/graphide-ci' }}
           workspaces: apps/desktop-gpui -> target
 
@@ -371,7 +384,7 @@ jobs:
       - uses: ./.github/actions/setup-rust-cache
         with:
           target: x86_64-unknown-linux-gnu
-          prefix-key: v1-rust-gpui-crates
+          prefix-key: v2-rust-gpui-crates
           save-cache: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/graphide-ci' }}
           workspaces: |
             . -> target
