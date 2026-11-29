@@ -1,0 +1,74 @@
+name: exportfix 064 rendering test binaries
+
+on:
+  push:
+    branches: ["ci/exportfix-tbin*", "ci/exportfix-diag*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tbin:
+    name: tbin ${{ matrix.os.slug }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - slug: windows
+            runner: blacksmith-8vcpu-windows-2025
+            target: x86_64-pc-windows-msvc
+          - slug: macos
+            runner: blacksmith-6vcpu-macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os.runner }}
+    timeout-minutes: 120
+    env:
+      TARGET: ${{ matrix.os.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "8bacdf861e85ccee7c4866b85c2f2dbc732db810"
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: ${{ matrix.os.target }}
+      - name: Native deps
+        shell: bash
+        env:
+          RUST_TARGET_TRIPLE: ${{ matrix.os.target }}
+        run: env -u PSModulePath node scripts/setup.js
+      - name: Build test binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release -p cap-rendering --test downscale_filter --target "$TARGET" --no-run --message-format=json > build.json
+          python3 - <<'PY' > exe.txt
+          import json
+          for line in open("build.json"):
+              m = json.loads(line)
+              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "downscale_filter":
+                  print(m["executable"])
+          PY
+          cat exe.txt
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/pkg"
+          mkdir -p "$pkg/bin"
+          git rev-parse HEAD > "$pkg/commit.txt"
+          cp "$(head -1 exe.txt)" "$pkg/bin/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            for d in target/ffmpeg/bin target/native-deps/dxc target/native-deps/onnxruntime/lib target/native-deps/vcruntime "target/$TARGET/release"; do
+              if [ -d "$d" ]; then find "$d" -maxdepth 1 -iname '*.dll' -exec cp {} "$pkg/bin/" \; ; fi
+            done
+          else
+            mkdir -p "$pkg/Frameworks"
+            cp -RL target/Frameworks/Spacedrive.framework "$pkg/Frameworks/" || true
+          fi
+          (cd "$pkg" && tar -czf "../tbin-${{ matrix.os.slug }}.tgz" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tbin-${{ matrix.os.slug }}
+          path: ${{ runner.temp }}/tbin-${{ matrix.os.slug }}.tgz
+          retention-days: 5
