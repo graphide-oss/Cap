@@ -179,7 +179,7 @@ jobs:
   rust-tests-cli:
     name: Rust tests (Linux, CLI & automation)
     timeout-minutes: 60
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-8
     env:
       RUST_TARGET_TRIPLE: x86_64-unknown-linux-gnu
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-deps/lib:${{ github.workspace }}/target/debug
@@ -239,7 +239,7 @@ jobs:
   rust-tests-media:
     name: Rust tests (Linux, recording & ffmpeg)
     timeout-minutes: 60
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-8
     env:
       RUST_TARGET_TRIPLE: x86_64-unknown-linux-gnu
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-deps/lib:${{ github.workspace }}/target/debug
@@ -279,7 +279,7 @@ jobs:
   build-gpui-app:
     name: Build GPUI Desktop (Linux, cap-gpui)
     timeout-minutes: 90
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-8
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -309,7 +309,7 @@ jobs:
       - name: Cache zed-cap checkout
         uses: actions/cache@v4
         with:
-          path: ../zed-cap
+          path: /home/runner/work/Cap/zed-cap
           key: zed-cap-v1-${{ hashFiles('scripts/prepare-gpui-dependency.sh', 'apps/desktop-gpui/patches/**') }}
 
       - uses: ./.github/actions/setup-rust-cache
@@ -341,7 +341,7 @@ jobs:
   build-gpui-crates:
     name: Build GPUI Desktop (Linux, ONNX & workspace crates)
     timeout-minutes: 90
-    runs-on: graphide-linux-x64-16
+    runs-on: graphide-linux-x64-8
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -365,7 +365,7 @@ jobs:
       - name: Cache zed-cap checkout
         uses: actions/cache@v4
         with:
-          path: ../zed-cap
+          path: /home/runner/work/Cap/zed-cap
           key: zed-cap-v1-${{ hashFiles('scripts/prepare-gpui-dependency.sh', 'apps/desktop-gpui/patches/**') }}
 
       - uses: ./.github/actions/setup-rust-cache
