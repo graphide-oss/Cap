@@ -1,0 +1,40 @@
+name: exportfix 064 rendering tests on lavapipe
+
+on:
+  push:
+    branches: ["ci/exportfix-tlin*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: downscale_filter lavapipe
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux desktop dependencies
+        uses: ./.github/actions/install-desktop-deps
+      - name: Lavapipe
+        run: |
+          sudo apt-get install -y -qq mesa-vulkan-drivers vulkan-tools >/dev/null
+          vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverName' || true
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Native deps
+        env:
+          RUST_TARGET_TRIPLE: x86_64-unknown-linux-gnu
+        run: node scripts/setup.js
+      - name: Test
+        run: |
+          set -o pipefail
+          cargo test --release -p cap-rendering --test downscale_filter --target x86_64-unknown-linux-gnu -- --test-threads=1 --nocapture > test.log 2>&1 || echo "TEST EXIT $?"
+          grep -E 'DIFF SUMMARY|test result|panicked' test.log || true
+          grep -cE 'CTRL ' test.log || true
+          grep -E 'CTRL .*plain-vs-full [1-9]' test.log | head -40 || true
+          grep -m1 AdapterInfo test.log || true
+          tail -5 test.log
